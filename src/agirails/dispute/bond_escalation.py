@@ -45,6 +45,7 @@ from eth_utils import keccak as _keccak
 
 from agirails.types.dispute import AIRuling, DisputeState, Ruling
 from agirails.types.dispute import Tier as Tier
+from agirails.utils.validation import ensure_valid_cid
 
 # ---------------------------------------------------------------------------
 # Constants (AIP-14 §7.4) — load-bearing, mirror BondEscalation.sol + TS twin
@@ -304,7 +305,14 @@ class BondEscalationClient:
             signatures: Evaluator EIP-712 signatures (``bytes[]``).
             evidence_cid: IPFS CID of the canonical evidence bundle.
             reasoning_cid: IPFS CID of the evaluator's reasoning.
+
+        Raises:
+            InvalidCIDError: If either CID is not a well-formed CID (checked
+                before anything is built or sent).
         """
+        ensure_valid_cid(evidence_cid, "evidence_cid")
+        ensure_valid_cid(reasoning_cid, "reasoning_cid")
+
         from agirails.types.dispute import (
             compute_evidence_ref_hash,
             compute_reasoning_ref_hash,
@@ -403,7 +411,13 @@ class BondEscalationClient:
         are embedded in the UMA/DVM claim + the ``EscalatedToUMA`` event.
 
         PARITY: TS ``escalateToUMA``.
+
+        Raises:
+            InvalidCIDError: If either CID is not a well-formed CID (checked
+                before anything is built or sent).
         """
+        ensure_valid_cid(evidence_cid, "evidence_cid")
+        ensure_valid_cid(reasoning_cid, "reasoning_cid")
         receipt = await self._send(
             "escalateToUMA", [_to_bytes32(dispute_id), evidence_cid, reasoning_cid]
         )

@@ -60,13 +60,16 @@ class InvalidCIDError(StorageError):
         cid: str,
         *,
         reason: Optional[str] = None,
+        field: Optional[str] = None,
         details: Optional[Dict[str, Any]] = None,
     ) -> None:
         details = details or {}
         if reason:
             details["reason"] = reason
+        if field:
+            details["field"] = field
 
-        message = f"Invalid CID: {cid}"
+        message = f"Invalid CID for {field}: {cid!r}" if field else f"Invalid CID: {cid}"
         if reason:
             message += f" ({reason})"
 
@@ -77,6 +80,7 @@ class InvalidCIDError(StorageError):
         )
         self.code = "INVALID_CID"
         self.reason = reason
+        self.field = field
 
 
 class UploadTimeoutError(StorageError):

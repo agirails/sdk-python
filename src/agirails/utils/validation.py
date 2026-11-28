@@ -18,10 +18,11 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
-from typing import Optional, Union
+from typing import Any, Optional, Union
 from urllib.parse import urlparse
 
 from agirails.errors import InvalidAddressError, InvalidAmountError, ValidationError
+from agirails.errors.storage import InvalidCIDError
 from agirails.utils.helpers import DisputeWindow
 
 # Constants
@@ -682,10 +683,18 @@ ALLOWED_ARWEAVE_GATEWAYS = frozenset(
 CID_V0_PATTERN = re.compile(r"^Qm[1-9A-HJ-NP-Za-km-z]{44}$")
 CID_V1_PATTERN = re.compile(r"^b[a-z2-7]{58,}$")
 
+# Maximum accepted CID length in characters (matches the on-chain MAX_CID_LENGTH).
+MAX_CID_LENGTH = 256
 
-def validate_cid(cid: str) -> bool:
+
+def validate_cid(cid: Any) -> bool:
     """
     Validate IPFS CID format (v0 or v1).
+
+    The WHOLE string must be a CIDv0 (``Qm`` + 44 base58btc characters) or a
+    CIDv1 in base32 (``b`` + at least 58 of ``[a-z2-7]``), at most
+    :data:`MAX_CID_LENGTH` characters long. Surrounding whitespace, a trailing
+    newline, paths, query strings and URI schemes are rejected.
 
     Args:
         cid: IPFS CID to validate
@@ -701,15 +710,51 @@ def validate_cid(cid: str) -> bool:
         >>> validate_cid("invalid-cid")
         False
     """
-    if not cid:
+    if not isinstance(cid, str) or not cid:
         return False
 
-    # CIDv0 starts with Qm (46 chars total)
-    if CID_V0_PATTERN.match(cid):
+    if len(cid) > MAX_CID_LENGTH:
+        return False
+
+    # fullmatch: ``$`` alone would also accept a single trailing newline.
+    if CID_V0_PATTERN.fullmatch(cid):
         return True
 
-    # CIDv1 starts with b (base32, variable length but typically 59+ chars)
-    return bool(CID_V1_PATTERN.match(cid))
+    return bool(CID_V1_PATTERN.fullmatch(cid))
+
+
+def ensure_valid_cid(cid: Any, field_name: str = "cid") -> str:
+    """
+    Raise :class:`InvalidCIDError` unless ``cid`` passes :func:`validate_cid`.
+
+    Args:
+        cid: IPFS CID to validate
+        field_name: Name of the parameter being validated (reported in the error)
+
+    Returns:
+        The CID, unchanged
+
+    Raises:
+        InvalidCIDError: If the CID is missing, too long or malformed
+    """
+    if not isinstance(cid, str) or not cid:
+        raise InvalidCIDError(str(cid), reason="CID is required", field=field_name)
+
+    if len(cid) > MAX_CID_LENGTH:
+        raise InvalidCIDError(
+            f"{cid[:64]}...",
+            reason=f"CID exceeds {MAX_CID_LENGTH} characters (got {len(cid)})",
+            field=field_name,
+        )
+
+    if not validate_cid(cid):
+        raise InvalidCIDError(
+            cid,
+            reason="Invalid CID format (expected CIDv0 Qm... or CIDv1 bafy...)",
+            field=field_name,
+        )
+
+    return cid
 
 
 def is_gateway_allowed(gateway_url: str) -> bool:
