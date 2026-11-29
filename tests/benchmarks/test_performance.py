@@ -357,13 +357,27 @@ class TestMockRuntimePerformance:
         def setup() -> Any:
             loop.run_until_complete(mock_runtime.reset())
             loop.run_until_complete(mock_runtime.get_transactions_by_provider(params.provider))
-            return (), {}
+            return ({},), {}
 
-        def create() -> str:
-            return loop.run_until_complete(mock_runtime.create_transaction(params))
+        def create(created: Dict[str, str]) -> str:
+            tx_id = loop.run_until_complete(mock_runtime.create_transaction(params))
+            created["tx_id"] = tx_id
+            return tx_id
+
+        def verify(created: Dict[str, str]) -> None:
+            # Every round must have persisted the transaction it timed; read it
+            # back outside the timed region.
+            tx = loop.run_until_complete(mock_runtime.get_transaction(created["tx_id"]))
+            assert tx is not None
+            assert tx.id == created["tx_id"]
+            assert tx.provider.lower() == params.provider.lower()
+            assert tx.requester.lower() == params.requester.lower()
+            assert str(tx.amount) == params.amount
 
         try:
-            result = benchmark.pedantic(create, setup=setup, rounds=100, iterations=1)
+            result = benchmark.pedantic(
+                create, setup=setup, teardown=verify, rounds=100, iterations=1
+            )
         finally:
             loop.run_until_complete(loop.shutdown_default_executor())
             loop.close()
