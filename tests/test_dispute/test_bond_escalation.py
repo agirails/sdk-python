@@ -233,8 +233,8 @@ async def test_submit_ai_ruling_calldata():
     client, contract = _make_client()
     reasoning_hash = "0x" + "11" * 32
     bundle_hash = "0x" + "22" * 32
-    evidence_cid = "bafybeigevidenceCID"
-    reasoning_cid = "bafybeigreasoningCID"
+    evidence_cid = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi"
+    reasoning_cid = "QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco"
     # P2: the SIGNED ruling already carries the D7 ref-hashes; the SDK VERIFIES
     # them against the CIDs (raises on mismatch), it does NOT overwrite.
     evidence_ref = compute_evidence_ref_hash(bundle_hash, evidence_cid)
@@ -316,8 +316,8 @@ async def test_escalate_to_uma_calldata():
     # BLOCKER-2: the 2-CID escalateToUMA(disputeId, evidenceCID, reasoningCID),
     # selector 0xea487f8a. The 1-CID form (0xa3c23734) is removed.
     client, contract = _make_client()
-    evidence_cid = "bafybeigdyrztabcdefghijklmnopqrstuvwxyz1234567890"
-    reasoning_cid = "bafybeigreasoningdyrztabcdefghijklmnopqrstuvwxyz00"
+    evidence_cid = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi"
+    reasoning_cid = "QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco"
     await client.escalate_to_uma(DISPUTE_ID, evidence_cid, reasoning_cid)
     name, args = contract.calls[0]
     assert name == "escalateToUMA"
@@ -337,8 +337,8 @@ async def test_submit_ai_ruling_rejects_mismatched_cid():
     client, contract = _make_client()
     reasoning_hash = "0x" + "11" * 32
     bundle_hash = "0x" + "22" * 32
-    evidence_cid = "bafybeigevidenceCID"
-    reasoning_cid = "bafybeigreasoningCID"
+    evidence_cid = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi"
+    reasoning_cid = "QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco"
     ruling = AIRuling(
         dispute_id=DISPUTE_ID,
         ruling=Ruling.SPLIT,
@@ -352,7 +352,12 @@ async def test_submit_ai_ruling_rejects_mismatched_cid():
     )
     sigs = ["0x" + "ab" * 65]
     with pytest.raises(ValueError, match="evidenceCID does not match the signed ruling"):
-        await client.submit_ai_ruling(ruling, sigs, "bafybeigTAMPEREDcid", reasoning_cid)
+        await client.submit_ai_ruling(
+            ruling,
+            sigs,
+            "bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy",
+            reasoning_cid,
+        )
     # Fail-closed: nothing was sent.
     assert contract.calls == []
 

@@ -63,6 +63,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from agirails.utils.validation import ensure_valid_cid
+
 # ---------------------------------------------------------------------------
 # Constants (AIP-14b §7.4 / §8) — load-bearing, mirror BondEscalation.sol + TS
 # ---------------------------------------------------------------------------
@@ -349,7 +351,14 @@ class UMAHelper:
 
         Returns:
             ``{"assertion_id", "escalate_tx_hash", "dispute_tx_hash"}``.
+
+        Raises:
+            InvalidCIDError: If either CID is not a well-formed CID (checked
+                before any read, approve or bond transfer).
         """
+        ensure_valid_cid(evidence_cid, "evidence_cid")
+        ensure_valid_cid(reasoning_cid, "reasoning_cid")
+
         # 0. read the effective per-side bond = max($500, getMinimumBond(USDC)),
         #    matching BondEscalation.sol's dynamic bond (a pure read, not recorded
         #    as a write). Under the default regime this is $500 (UMA_BOND).
