@@ -349,12 +349,25 @@ class TestMockRuntimePerformance:
             dispute_window=3600,
         )
 
+        # MockRuntime persists the whole JSON store on every write, so each
+        # create on a shared store costs more than the one before it. Free-form
+        # calibration times the first, cheapest calls and then schedules
+        # thousands of rounds on an ever-growing store. Start every round from
+        # an empty, already-loaded store so each one times the same workload.
+        def setup() -> Any:
+            loop.run_until_complete(mock_runtime.reset())
+            loop.run_until_complete(mock_runtime.get_transactions_by_provider(params.provider))
+            return (), {}
+
         def create() -> str:
             return loop.run_until_complete(mock_runtime.create_transaction(params))
 
-        result = benchmark(create)
+        try:
+            result = benchmark.pedantic(create, setup=setup, rounds=100, iterations=1)
+        finally:
+            loop.run_until_complete(loop.shutdown_default_executor())
+            loop.close()
 
-        loop.close()
         assert result.startswith("0x")
         assert len(result) == 66
 
@@ -513,15 +526,26 @@ class TestRateLimiterPerformance:
 
         from agirails.utils.security import TokenBucketRateLimiter
 
-        limiter = TokenBucketRateLimiter(max_rate=1000.0, burst_size=100)
         loop = asyncio.new_event_loop()
 
-        def do_acquire() -> bool:
+        # Once the burst is spent, acquire() sleeps until the next token, so a
+        # shared limiter turns the benchmark into a measurement of the rate
+        # limit itself. Free-form calibration times the burst path and then
+        # schedules over 100k rounds at the refill rate. Give every round a
+        # fresh bucket, primed outside the timer so the timed call is the
+        # steady non-blocking path and not first-use lock creation.
+        def setup() -> Any:
+            limiter = TokenBucketRateLimiter(max_rate=1000.0, burst_size=100)
+            loop.run_until_complete(limiter.acquire())
+            return (limiter,), {}
+
+        def do_acquire(limiter: TokenBucketRateLimiter) -> bool:
             return loop.run_until_complete(limiter.acquire())
 
-        result = benchmark(do_acquire)
-
-        loop.close()
+        try:
+            result = benchmark.pedantic(do_acquire, setup=setup, rounds=100, iterations=1)
+        finally:
+            loop.close()
         # Should be able to acquire with high rate limit
         assert result is True
 
