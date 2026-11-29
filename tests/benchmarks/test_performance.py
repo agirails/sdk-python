@@ -546,12 +546,11 @@ class TestRateLimiterPerformance:
         # shared limiter turns the benchmark into a measurement of the rate
         # limit itself. Free-form calibration times the burst path and then
         # schedules over 100k rounds at the refill rate. Give every round a
-        # fresh bucket, primed outside the timer so the timed call is the
-        # steady non-blocking path and not first-use lock creation.
+        # fresh, full bucket built outside the timer. The timed call is one
+        # complete non-blocking acquire(), including any per-call setup that
+        # acquire() itself performs.
         def setup() -> Any:
-            limiter = TokenBucketRateLimiter(max_rate=1000.0, burst_size=100)
-            loop.run_until_complete(limiter.acquire())
-            return (limiter,), {}
+            return (TokenBucketRateLimiter(max_rate=1000.0, burst_size=100),), {}
 
         def do_acquire(limiter: TokenBucketRateLimiter) -> bool:
             return loop.run_until_complete(limiter.acquire())
