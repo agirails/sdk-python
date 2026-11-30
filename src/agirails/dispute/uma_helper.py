@@ -63,7 +63,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-from agirails.utils.validation import ensure_valid_cid
+from agirails.utils.cid import ensure_valid_cid
 
 # ---------------------------------------------------------------------------
 # Constants (AIP-14b §7.4 / §8) — load-bearing, mirror BondEscalation.sol + TS
