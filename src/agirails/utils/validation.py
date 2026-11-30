@@ -24,6 +24,8 @@ from urllib.parse import urlparse
 from agirails.errors import InvalidAddressError, InvalidAmountError, ValidationError
 from agirails.utils.cid import CID_V0_PATTERN as CID_V0_PATTERN
 from agirails.utils.cid import CID_V1_PATTERN as CID_V1_PATTERN
+from agirails.utils.cid import MAX_CID_LENGTH as MAX_CID_LENGTH
+from agirails.utils.cid import ensure_valid_cid as ensure_valid_cid
 from agirails.utils.cid import validate_cid as validate_cid
 from agirails.utils.helpers import DisputeWindow
 

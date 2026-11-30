@@ -250,8 +250,11 @@ async def test_rejected_cid_raises_before_any_contract_activity(
     assert sink == []
 
 
-def test_validation_module_still_exports_validate_cid() -> None:
-    from agirails.utils import validation
+@pytest.mark.parametrize(
+    "name",
+    ["validate_cid", "ensure_valid_cid", "MAX_CID_LENGTH", "CID_V0_PATTERN", "CID_V1_PATTERN"],
+)
+def test_validation_module_still_exports_cid_names(name: str) -> None:
+    from agirails.utils import cid, validation
 
-    assert validation.validate_cid is validate_cid
-    assert validation.validate_cid("QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco")
+    assert getattr(validation, name) is getattr(cid, name)
