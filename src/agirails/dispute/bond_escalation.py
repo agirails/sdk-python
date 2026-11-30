@@ -45,7 +45,7 @@ from eth_utils import keccak as _keccak
 
 from agirails.types.dispute import AIRuling, DisputeState, Ruling
 from agirails.types.dispute import Tier as Tier
-from agirails.utils.validation import ensure_valid_cid
+from agirails.utils.cid import ensure_valid_cid
 
 # ---------------------------------------------------------------------------
 # Constants (AIP-14 §7.4) — load-bearing, mirror BondEscalation.sol + TS twin

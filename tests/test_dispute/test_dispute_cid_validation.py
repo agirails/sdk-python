@@ -1,6 +1,7 @@
-# PARITY: sdk-js/tests/dispute-cid-validation.test.ts
 """
 CID validation on the dispute escalation path.
+
+Twin of sdk-js/tests/dispute-cid-validation.test.ts.
 
 Consumes the shared cross-SDK fixture
 ``test-vectors/dispute/cid-validation-vectors.json`` (byte-identical to the TS
@@ -18,7 +19,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Generator, List, Optional, Tuple
 
 import pytest
 from web3 import Web3
@@ -32,7 +33,7 @@ from agirails.types.dispute import (
     compute_evidence_ref_hash,
     compute_reasoning_ref_hash,
 )
-from agirails.utils.validation import validate_cid
+from agirails.utils.cid import validate_cid
 
 _ROOT = Path(__file__).resolve().parents[2]
 VECTORS = json.loads(
@@ -59,13 +60,10 @@ USDC_ADDR = "0x000000000000000000000000000000000000C0dc"
 
 FIELDS = ["evidence_cid", "reasoning_cid"]
 
-# (target, kind, method, args); kind is "encode" | "send" | "read".
 Recorded = Tuple[str, str, str, Tuple[Any, ...]]
 
 
 class _Fn:
-    """Records a send when called, or a read when ``.call()`` is awaited."""
-
     def __init__(self, sink: List[Recorded], target: str, name: str, read_value: Any):
         self._sink = sink
         self._target = target
@@ -83,7 +81,7 @@ class _Fn:
         self._sink.append((self._target, "read", self._name, self._args))
         return self._read_value
 
-    def __await__(self):  # type: ignore[no-untyped-def]
+    def __await__(self) -> Generator[Any, None, bytes]:
         async def _coro() -> bytes:
             return b"\xaa" * 32
 
@@ -125,8 +123,6 @@ async def _run_submit_ai_ruling(evidence_cid: str, reasoning_cid: str, sink: Lis
     client = BondEscalationClient(contract, address=BOND_ADDR)
     reasoning_hash = "0x" + "11" * 32
     bundle_hash = "0x" + "22" * 32
-    # Refs are derived from the SAME CIDs, so without validation the call
-    # would reach the contract.
     ruling = AIRuling(
         dispute_id=DISPUTE_ID,
         ruling=Ruling.REQUESTER_WINS,
@@ -174,7 +170,6 @@ async def _run_requester_force_dvm(
 
 Runner = Callable[[str, str, List[Recorded]], Awaitable[Any]]
 
-# (entry name, runner, contract method the CIDs are sent with)
 ENTRIES: List[Tuple[str, Runner, str]] = [
     ("BondEscalationClient.submit_ai_ruling", _run_submit_ai_ruling, "submitAIRuling"),
     ("BondEscalationClient.escalate_to_uma", _run_escalate_to_uma, "escalateToUMA"),
@@ -190,17 +185,12 @@ def _cids_for(field: str, cid: str) -> Tuple[str, str]:
 
 
 def test_vector_file_is_well_formed() -> None:
-    from agirails.utils.validation import MAX_CID_LENGTH
+    from agirails.utils.cid import MAX_CID_LENGTH
 
     assert VECTORS["version"] == 1
     assert VECTORS["maxLength"] == MAX_CID_LENGTH == 256
     assert ACCEPT and REJECT
     assert {VALID_EVIDENCE, VALID_REASONING} <= {cid for _n, cid in ACCEPT}
-
-
-# ---------------------------------------------------------------------------
-# validate_cid / ensure_valid_cid over every vector
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("name,cid", ACCEPT, ids=[n for n, _c in ACCEPT])
@@ -215,7 +205,7 @@ def test_validate_cid_rejects(name: str, cid: str) -> None:
 
 @pytest.mark.parametrize("name,cid", REJECT, ids=[n for n, _c in REJECT])
 def test_ensure_valid_cid_raises_with_field(name: str, cid: str) -> None:
-    from agirails.utils.validation import ensure_valid_cid
+    from agirails.utils.cid import ensure_valid_cid
 
     with pytest.raises(InvalidCIDError) as exc_info:
         ensure_valid_cid(cid, "evidence_cid")
@@ -226,11 +216,6 @@ def test_ensure_valid_cid_raises_with_field(name: str, cid: str) -> None:
 @pytest.mark.parametrize("bad", [None, 123, b"QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco"])
 def test_validate_cid_rejects_non_strings(bad: Any) -> None:
     assert validate_cid(bad) is False
-
-
-# ---------------------------------------------------------------------------
-# Every call that forwards a CID to BondEscalation
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("entry", ENTRIES, ids=_ENTRY_IDS)
@@ -263,3 +248,13 @@ async def test_rejected_cid_raises_before_any_contract_activity(
     assert exc_info.value.details["field"] == field
     assert field in str(exc_info.value)
     assert sink == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["validate_cid", "ensure_valid_cid", "MAX_CID_LENGTH", "CID_V0_PATTERN", "CID_V1_PATTERN"],
+)
+def test_validation_module_still_exports_cid_names(name: str) -> None:
+    from agirails.utils import cid, validation
+
+    assert getattr(validation, name) is getattr(cid, name)
