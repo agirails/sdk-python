@@ -13,9 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LegacyX402AdapterConfig` and the `expected_network`, `transfer_fn`,
   `request_timeout`, `default_headers`, `relay_address`, `approve_fn`,
   `relay_pay_fn` and `platform_fee_bps` fields of `X402AdapterConfig` are gone,
-  together with the types only that flow used (`X402PaymentHeaders`,
-  `X402FeeBreakdown`, `X402Error`, `X402ErrorCode`, `X402Network` and the
-  `X402_HEADERS` constants) and `X402PayResult.fee_breakdown`. The flow was
+  and so is `X402PayResult.fee_breakdown`. The names only that flow used are
+  removed too. From `agirails.adapters.x402_adapter`: `TransferFunction`,
+  `ApproveFunction`, `RelayPayFunction`. From `agirails.types.x402`:
+  `X402PaymentHeaders`, `X402FeeBreakdown`, `X402Error`, `X402ErrorCode`,
+  `X402Network`, `X402_HEADERS`, `X402_PROOF_HEADERS`, `VALID_X402_NETWORKS`,
+  `is_valid_x402_network` and `is_x402_error`. The flow was
   never compatible with x402 v2 sellers. Use `X402Adapter` with a
   `wallet_provider`.
 - A wallet provider without `sign_typed_data()` no longer gets an x402 adapter
