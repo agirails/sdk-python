@@ -318,11 +318,11 @@ def _make_write_outlive_its_timeout(rig: Rig, monkeypatch: Any, state: str) -> t
     def slow_write(content: str) -> None:
         if json.loads(content)["transactions"][rig.tx_id]["state"] == state:
             started.set()
-            time.sleep(0.6)
+            time.sleep(2.5)
         real_write(content)
 
     monkeypatch.setattr(manager, "_write_file_atomic", slow_write)
-    monkeypatch.setattr(manager, "_operation_timeout_s", 0.2)
+    monkeypatch.setattr(manager, "_operation_timeout_s", 2)
     return started
 
 
@@ -339,7 +339,7 @@ async def test_requester_cannot_cancel_under_a_timed_out_delivery(rig, monkeypat
     job = asyncio.create_task(rig.run())
     assert await asyncio.to_thread(started.wait, 5)
     with pytest.raises(Exception, match="DELIVERED -> CANCELLED"):
-        monkeypatch.setattr(rig.runtime._state_manager, "_operation_timeout_s", 5)
+        monkeypatch.setattr(rig.runtime._state_manager, "_operation_timeout_s", 30)
         await rig.cancel_as_requester()
     await job
     await rig.check("DELIVERED", completed=True, proof=True)

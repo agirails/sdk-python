@@ -478,7 +478,7 @@ class TestTimedOutWrite:
         def slow_write(content):
             if json.loads(content)["balances"] == {"first": "1"}:
                 started.set()
-                time.sleep(0.5)
+                time.sleep(2.5)
             real_write(content)
 
         monkeypatch.setattr(manager, "_write_file_atomic", slow_write)
@@ -491,23 +491,25 @@ class TestTimedOutWrite:
             return update
 
         first = asyncio.create_task(
-            manager.with_lock(put("first"), timeout=0.1 if ending == "timeout" else 5)
+            manager.with_lock(put("first"), timeout=2 if ending == "timeout" else 30)
         )
         assert await asyncio.to_thread(started.wait, 5)
         if ending == "cancelled":
             first.cancel()
-        await manager.with_lock(put("second"), timeout=5)
+        await manager.with_lock(put("second"), timeout=30)
 
         with pytest.raises(asyncio.TimeoutError if ending == "timeout" else asyncio.CancelledError):
             await first
-        await asyncio.sleep(0.6)
         assert (await manager.load()).balances == {"first": "1", "second": "1"}
 
     async def test_failed_write_still_reports_the_timeout(self, tmp_path, monkeypatch):
         manager = MockStateManager(state_directory=tmp_path / ".actp")
 
+        started = threading.Event()
+
         def failing_write(content):
-            time.sleep(0.3)
+            started.set()
+            time.sleep(2.5)
             raise OSError("disk full")
 
         async def update(state):
@@ -515,6 +517,7 @@ class TestTimedOutWrite:
 
         monkeypatch.setattr(manager, "_write_file_atomic", failing_write)
         with pytest.raises(asyncio.TimeoutError):
-            await manager.with_lock(update, timeout=0.1)
+            await manager.with_lock(update, timeout=2)
+        assert started.is_set()
         monkeypatch.undo()
         await manager.with_lock(update, timeout=5)
