@@ -8,12 +8,11 @@ Key difference from ACTP:
 - ACTP: escrow -> state machine -> disputes -> explicit release
 - x402: atomic payment -> instant settlement -> done
 
-Flow:
-1. Client requests protected HTTPS endpoint -> gets 402 response
-2. Parse X-Payment-* headers (address, amount, network, deadline)
-3. Execute atomic USDC transfer to provider (no escrow!)
-4. Retry request with tx hash as proof
-5. Return response - payment complete, no release needed
+Flow (x402 v2):
+1. Client requests a protected HTTPS endpoint -> gets a 402 response
+2. Client signs the payment authorization off-chain (EIP-3009 / Permit2)
+3. Request is retried with the signed payload; the facilitator settles on-chain
+4. The ``payment-response`` header proves settlement - no release needed
 
 Use x402 for: Simple API calls, instant delivery, low-value transactions
 Use ACTP for: Complex services, dispute protection, high-value transactions
@@ -24,183 +23,20 @@ Use ACTP for: Complex services, dispute protection, high-value transactions
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from enum import Enum
 from typing import Literal, Optional
-
-try:
-    import httpx
-except ImportError:
-    httpx = None  # type: ignore[assignment]
-
-
-# ============================================================================
-# X402 Header Constants
-# ============================================================================
-
-X402_HEADERS = {
-    "REQUIRED": "x-payment-required",
-    "ADDRESS": "x-payment-address",
-    "AMOUNT": "x-payment-amount",
-    "NETWORK": "x-payment-network",
-    "TOKEN": "x-payment-token",
-    "DEADLINE": "x-payment-deadline",
-    "SERVICE_ID": "x-service-id",
-}
-"""Standard X402 payment headers sent in 402 responses."""
-
-X402_PROOF_HEADERS = {
-    "TX_ID": "x-payment-tx-id",
-    "ESCROW_ID": "x-payment-escrow-id",
-}
-"""Proof headers sent when retrying with payment."""
 
 # ============================================================================
 # X402 Literal Types
 # ============================================================================
 
-X402Network = Literal["base-mainnet", "base-sepolia"]
-"""Supported networks for x402 payments."""
-
 X402HttpMethod = Literal["GET", "POST", "PUT", "DELETE", "PATCH"]
 """Supported HTTP methods for x402 requests."""
-
-VALID_X402_NETWORKS = {"base-mainnet", "base-sepolia"}
-"""Set of valid X402 network strings for validation."""
-
-
-def is_valid_x402_network(network: str) -> bool:
-    """Check if a network string is a valid X402Network."""
-    return network in VALID_X402_NETWORKS
-
-
-# ============================================================================
-# X402 Data Classes
-# ============================================================================
-
-
-@dataclass
-class X402PaymentHeaders:
-    """
-    Parsed payment headers from HTTP 402 response.
-
-    Contains all information needed to execute an atomic payment
-    for the requested resource.
-
-    Attributes:
-        required: Whether payment is required (always True for valid 402).
-        payment_address: Provider's wallet address (0x-prefixed, lowercased).
-        amount: Amount in USDC wei (6 decimals, as string).
-        network: Target network.
-        token: Token type (always 'USDC').
-        deadline: Unix timestamp deadline for accepting payment.
-        service_id: Optional service identifier for tracking.
-    """
-
-    required: bool
-    payment_address: str
-    amount: str
-    network: str
-    token: str
-    deadline: int
-    service_id: Optional[str] = None
-
-
-@dataclass
-class X402FeeBreakdown:
-    """
-    Fee breakdown for x402 payments routed through X402Relay.
-
-    Shows how the gross amount was split between provider and platform.
-    Fee = max(grossAmount * feeBps / 10000, MIN_FEE).
-
-    NOTE: This is a client-side estimate computed from the configured
-    platformFeeBps. The on-chain X402Relay contract is the source of truth.
-
-    Attributes:
-        gross_amount: Total amount from the 402 header (USDC wei).
-        provider_net: Estimated amount provider received.
-        platform_fee: Estimated amount treasury received.
-        fee_bps: Fee rate used for estimate (basis points, e.g. 100 = 1%).
-        estimated: True -- this is a client-side estimate, not read from chain.
-    """
-
-    gross_amount: str
-    provider_net: str
-    platform_fee: str
-    fee_bps: int
-    estimated: bool = True
-
-
-# ============================================================================
-# X402 Error Handling
-# ============================================================================
-
-
-class X402ErrorCode(Enum):
-    """Error codes for X402 protocol failures."""
-
-    NOT_402_RESPONSE = "NOT_402_RESPONSE"
-    MISSING_HEADERS = "MISSING_HEADERS"
-    INVALID_ADDRESS = "INVALID_ADDRESS"
-    INVALID_AMOUNT = "INVALID_AMOUNT"
-    INVALID_NETWORK = "INVALID_NETWORK"
-    NETWORK_MISMATCH = "NETWORK_MISMATCH"
-    DEADLINE_PASSED = "DEADLINE_PASSED"
-    PAYMENT_FAILED = "PAYMENT_FAILED"
-    RETRY_FAILED = "RETRY_FAILED"
-    INSECURE_PROTOCOL = "INSECURE_PROTOCOL"
-
-
-class X402Error(Exception):
-    """
-    Custom error for X402 protocol failures.
-
-    Provides structured error information for debugging and error handling.
-
-    Attributes:
-        code: Error code for programmatic handling.
-        response: Optional HTTP response that triggered the error.
-
-    Example::
-
-        try:
-            await x402_adapter.pay(params)
-        except X402Error as e:
-            if e.code == X402ErrorCode.NETWORK_MISMATCH:
-                print(f"Wrong network: {e}")
-    """
-
-    def __init__(
-        self,
-        message: str,
-        code: X402ErrorCode,
-        response: object = None,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.response = response
-
-    def __str__(self) -> str:
-        return f"X402Error [{self.code.value}]: {super().__str__()}"
-
-
-# ============================================================================
-# Type Guards
-# ============================================================================
-
-
-def is_x402_error(error: BaseException) -> bool:
-    """Check if an error is an X402Error."""
-    return isinstance(error, X402Error)
 
 
 # ============================================================================
 # x402 v2 (native EIP-3009 / Permit2) — constants + errors
 #
 # Mirrors sdk-js/src/adapters/X402Adapter.ts + sdk-js/src/errors/X402Errors.ts.
-# The legacy custom `x-payment-*` types above are preserved for backward compat
-# (see LegacyX402Adapter); the v2 surface below is the canonical path.
 # ============================================================================
 
 # DEFAULT_EVM_NETWORKS — X402Adapter.ts:156-163. CAIP-2 keys.
@@ -228,9 +64,8 @@ DEFAULT_USDC_BY_NETWORK = {
 
 # --- x402 v2 errors (1:1 with errors/X402Errors.ts) ----------------------
 #
-# In TS these extend ACTPError. Python's existing X402Error (above) is a bare
-# Exception kept for legacy callers; the v2 errors extend ACTPError to match the
-# TS hierarchy and carry machine-readable codes verbatim.
+# These extend ACTPError to match the TS hierarchy and carry machine-readable
+# codes verbatim.
 
 try:
     from agirails.errors.base import ACTPError as _ACTPError
