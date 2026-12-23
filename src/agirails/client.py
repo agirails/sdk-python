@@ -937,8 +937,7 @@ class ACTPClient:
             )
             client.register_adapter(adapter)
             _logger.debug(
-                f"x402 v2 X402Adapter auto-registered for {network_name} "
-                "(native EIP-3009/Permit2)"
+                f"x402 v2 X402Adapter auto-registered for {network_name} (native EIP-3009/Permit2)"
             )
         except Exception as exc:
             _logger.warn(f"X402Adapter auto-registration skipped: {exc}")

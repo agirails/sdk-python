@@ -25,7 +25,6 @@ from __future__ import annotations
 import re
 from typing import Literal, Optional
 
-
 # ============================================================================
 # X402 Literal Types
 # ============================================================================
