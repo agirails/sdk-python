@@ -21,6 +21,7 @@ from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional, Set, Union
 
+from agirails.level0._delivery import deliver_or_refund
 from agirails.level0.directory import ServiceDirectory, ServiceEntry
 from agirails.utils.logging import get_logger
 
@@ -773,14 +774,8 @@ class Provider:
             # PARITY FIX: Use ensure_ascii=False for unicode handling
             delivery_proof_json = json.dumps(delivery_proof_wrapper, ensure_ascii=False)
 
-            # Transition to DELIVERED state with proof
-            if self._client is not None:
-                runtime = self._client.runtime
-
-                # PARITY FIX: Pass proof to transition_state instead of separate set_delivery_proof
-                # This matches TS SDK behavior where proof is stored during transition
-                if hasattr(runtime, "transition_state"):
-                    await runtime.transition_state(tx_id, "DELIVERED", proof=delivery_proof_json)
+            if self._client is not None and hasattr(self._client.runtime, "transition_state"):
+                await deliver_or_refund(self._client.runtime, tx_id, delivery_proof_json)
 
             # Update stats
             self._stats["jobs_completed"] += 1

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`provide()` / `request()` (Level 0)**: a job now moves through
+  `IN_PROGRESS` before `DELIVERED`. The provider used to skip that state, the
+  transition was rejected, and every `request()` ended in a timeout and a
+  refund. If delivery keeps failing after the job has started, the provider
+  cancels it so the escrow returns to the requester.
+- **`request()` (Level 0)**: a job delivered just before the timeout is now
+  returned. It used to be reported as a timeout, and a timeout below the
+  2-second polling interval could not succeed unless the job was already done.
+- **Mock runtime**: a state write that outlives its operation timeout now
+  finishes before the state lock is released. It could previously overwrite a
+  later change, such as a refund.
+
 ## [4.10.0b0] — 2026-11-29
 
 > **Pre-release for Base Sepolia testing.** `pip install agirails` keeps
