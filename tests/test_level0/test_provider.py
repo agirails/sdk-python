@@ -744,7 +744,7 @@ class TestProviderProcessJob:
         provider.register_service("test", handler)
 
         mock_client = MagicMock()
-        mock_runtime = MagicMock()
+        mock_runtime = MagicMock(get_transaction=AsyncMock(return_value={"state": "COMMITTED"}))
         mock_runtime.transition_state = AsyncMock()
         mock_client.runtime = mock_runtime
         provider._client = mock_client
@@ -754,13 +754,11 @@ class TestProviderProcessJob:
         await provider._process_job("0xtx123", tx, "test", handler)
 
         assert provider.stats["jobs_completed"] == 1
-        mock_runtime.transition_state.assert_called_once()
-
-        # Check proof was passed
-        call_args = mock_runtime.transition_state.call_args
-        assert call_args[0][0] == "0xtx123"
-        assert call_args[0][1] == "DELIVERED"
-        assert "proof" in call_args[1]
+        started, delivered = mock_runtime.transition_state.call_args_list
+        assert started.args == ("0xtx123", "IN_PROGRESS")
+        assert "proof" not in started.kwargs
+        assert delivered.args == ("0xtx123", "DELIVERED")
+        assert json.loads(delivered.kwargs["proof"])["result"] == {"result": {"key": "val"}}
 
     @pytest.mark.asyncio
     async def test_process_job_sync_handler(self):
@@ -773,7 +771,7 @@ class TestProviderProcessJob:
         provider.register_service("sync", sync_handler)
 
         mock_client = MagicMock()
-        mock_runtime = MagicMock()
+        mock_runtime = MagicMock(get_transaction=AsyncMock(return_value={"state": "COMMITTED"}))
         mock_runtime.transition_state = AsyncMock()
         mock_client.runtime = mock_runtime
         provider._client = mock_client
@@ -814,7 +812,7 @@ class TestProviderProcessJob:
         provider._active_jobs.add("0xtx111")
 
         mock_client = MagicMock()
-        mock_runtime = MagicMock()
+        mock_runtime = MagicMock(get_transaction=AsyncMock(return_value={"state": "COMMITTED"}))
         mock_runtime.transition_state = AsyncMock()
         mock_client.runtime = mock_runtime
         provider._client = mock_client
@@ -837,7 +835,7 @@ class TestProviderProcessJob:
         provider.register_service("string", string_handler)
 
         mock_client = MagicMock()
-        mock_runtime = MagicMock()
+        mock_runtime = MagicMock(get_transaction=AsyncMock(return_value={"state": "COMMITTED"}))
         mock_runtime.transition_state = AsyncMock()
         mock_client.runtime = mock_runtime
         provider._client = mock_client
