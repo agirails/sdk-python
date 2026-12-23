@@ -8,6 +8,7 @@ races are injected around one chosen transition or read.
 import asyncio
 import json
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
@@ -16,6 +17,7 @@ import pytest
 from agirails import ACTPClient
 from agirails.level0 import request
 from agirails.level0.provider import Provider, ProviderConfig
+from agirails.level0.request import RequestHandle, RequestOptions, RequestStatus
 from agirails.runtime.base import CreateTransactionParams
 
 REQUESTER = "0x" + "1" * 40
@@ -308,32 +310,104 @@ async def test_missing_transaction_sends_nothing(rig):
     await rig.check("COMMITTED", completed=False, proof=False)
 
 
-@pytest.mark.parametrize("state", ["IN_PROGRESS", "DELIVERED"])
-async def test_timed_out_write_is_neither_retried_nor_refunded(rig, monkeypatch, state):
-    """The writer thread can outlive the timeout and land after the exception."""
+def _make_write_outlive_its_timeout(rig: Rig, monkeypatch: Any, state: str) -> threading.Event:
     manager = rig.runtime._state_manager
     real_write = manager._write_file_atomic
-    release, done = threading.Event(), threading.Event()
+    started = threading.Event()
 
     def slow_write(content: str) -> None:
-        release.wait(10)
+        if json.loads(content)["transactions"][rig.tx_id]["state"] == state:
+            started.set()
+            time.sleep(0.6)
         real_write(content)
-        done.set()
 
-    async def hook(name: str) -> None:
-        if name == state:
-            monkeypatch.setattr(manager, "_write_file_atomic", slow_write)
-            monkeypatch.setattr(manager, "_operation_timeout_s", 0.3)
+    monkeypatch.setattr(manager, "_write_file_atomic", slow_write)
+    monkeypatch.setattr(manager, "_operation_timeout_s", 0.2)
+    return started
 
-    rig.before = hook
-    try:
-        await rig.run()
-        assert rig.sent[-1] == state and rig.sent.count(state) == 1
-        assert rig.provider.stats["jobs_failed"] == 1
-        assert not rig.provider._active_jobs
-    finally:
-        release.set()
-    assert await asyncio.to_thread(done.wait, 10)
 
-    assert rig.sent[-1] == state
-    await rig.check(state, completed=False, proof=state == "DELIVERED")
+@pytest.mark.parametrize("state", ["IN_PROGRESS", "DELIVERED"])
+async def test_timed_out_write_that_landed_is_not_repeated(rig, monkeypatch, state):
+    _make_write_outlive_its_timeout(rig, monkeypatch, state)
+    await rig.run()
+    assert rig.sent == ["IN_PROGRESS", "DELIVERED"]
+    await rig.check("DELIVERED", completed=True, proof=True)
+
+
+async def test_requester_cannot_cancel_under_a_timed_out_delivery(rig, monkeypatch):
+    started = _make_write_outlive_its_timeout(rig, monkeypatch, "DELIVERED")
+    job = asyncio.create_task(rig.run())
+    assert await asyncio.to_thread(started.wait, 5)
+    with pytest.raises(Exception, match="DELIVERED -> CANCELLED"):
+        monkeypatch.setattr(rig.runtime._state_manager, "_operation_timeout_s", 5)
+        await rig.cancel_as_requester()
+    await job
+    await rig.check("DELIVERED", completed=True, proof=True)
+
+
+async def test_delivery_by_someone_else_after_a_failed_read_is_not_claimed(rig):
+    await rig.real_transition(rig.tx_id, "IN_PROGRESS")
+    await rig.real_transition(rig.tx_id, "DELIVERED", proof="other")
+    reads = []
+
+    def read() -> None:
+        reads.append(1)
+        if len(reads) == 1:
+            raise OSError("injected")
+
+    await _run_with_reads(rig, read)
+    assert rig.sent == []
+    await rig.check("DELIVERED", completed=False, proof=True)
+
+
+async def test_request_shorter_than_its_poll_interval_returns_the_result(tmp_path):
+    client = await ACTPClient.create(
+        mode="mock", requester_address=REQUESTER, state_directory=str(tmp_path)
+    )
+    await client.mint_tokens(REQUESTER, START)
+    provider = Provider(config=ProviderConfig(address=PROVIDER, poll_interval=0.05), client=client)
+
+    async def handler(_: Any) -> Any:
+        await asyncio.sleep(0.3)
+        return {"ok": 1}
+
+    result = await _request_through(client, provider, handler, timeout=1500)
+    assert result.result == {"ok": 1}
+
+
+@pytest.mark.parametrize("cancel_attempted", [False, True])
+async def test_request_returns_a_delivery_it_first_sees_after_the_deadline(
+    rig, monkeypatch, cancel_attempted
+):
+    handle = RequestHandle(rig.tx_id, "svc", RequestOptions(poll_interval=10), client=rig.client)
+    real_check, real_cancel = handle.check_status, handle._try_cancel
+
+    async def stale_check() -> RequestStatus:
+        status = await real_check()
+        monkeypatch.setattr(handle, "check_status", real_check)
+        if not cancel_attempted:
+            await rig.run()
+        await asyncio.sleep(0.2)
+        return status
+
+    async def cancel_after_delivery() -> None:
+        if cancel_attempted:
+            await rig.run()
+        await real_cancel()
+
+    monkeypatch.setattr(handle, "check_status", stale_check)
+    monkeypatch.setattr(handle, "_try_cancel", cancel_after_delivery)
+    result = await handle.wait(timeout=100)
+    assert result.result == {"ok": 1}
+    assert handle.status is RequestStatus.DELIVERED
+    await rig.check("DELIVERED", completed=True, proof=True)
+
+
+async def test_request_still_times_out_and_refunds_unfinished_work(rig):
+    handle = RequestHandle(rig.tx_id, "svc", RequestOptions(poll_interval=10), client=rig.client)
+    with pytest.raises(Exception, match="timed out"):
+        await handle.wait(timeout=50)
+    assert handle.status is RequestStatus.TIMEOUT
+    tx = await rig.runtime.get_transaction(rig.tx_id)
+    assert tx.state.value == "CANCELLED"
+    assert int(await rig.runtime.get_balance(REQUESTER)) == rig.start

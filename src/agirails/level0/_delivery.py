@@ -10,7 +10,6 @@ before every step, because a write that raised may still have taken effect.
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any, Optional
 
 from agirails.errors import TransactionNotFoundError
@@ -33,34 +32,30 @@ async def _read_state(runtime: Any, tx_id: str) -> str:
 async def deliver_or_refund(runtime: Any, tx_id: str, proof: str) -> None:
     """Deliver the job, or raise after trying to return its escrow."""
     last_error: Optional[Exception] = None
+    wrote = False
 
-    for attempt in range(_ATTEMPTS):
+    for _ in range(_ATTEMPTS):
         try:
             state = await _read_state(runtime, tx_id)
         except Exception as e:
             last_error = e
             continue
 
-        if attempt > 0 and state in _DELIVERED_STATES:
+        if wrote and state in _DELIVERED_STATES:
             return
         if state not in ("COMMITTED", "IN_PROGRESS"):
             raise RuntimeError(f"Cannot deliver: transaction is {state}") from last_error
 
+        wrote = True
         try:
             if state == "COMMITTED":
                 await runtime.transition_state(tx_id, "IN_PROGRESS")
             await runtime.transition_state(tx_id, "DELIVERED", proof=proof)
             return
-        except (asyncio.TimeoutError, TimeoutError):
-            _logger.error(
-                "Delivery timed out but may still land; not retrying or cancelling",
-                extra={"tx_id": tx_id[:18]},
-            )
-            raise
         except Exception as e:
             last_error = e
 
-    if await _landed_or_refunded(runtime, tx_id) == "landed":
+    if await _landed_or_refunded(runtime, tx_id) == "landed" and wrote:
         return
     raise last_error or RuntimeError("Delivery failed")
 
@@ -82,7 +77,8 @@ async def _landed_or_refunded(runtime: Any, tx_id: str) -> str:
             await runtime.transition_state(tx_id, "CANCELLED")
         except Exception as e:
             _logger.error(
-                f"Could not cancel an undelivered job, its escrow may still be locked: {e}",
+                "Could not cancel an undelivered job, its escrow may still be locked: "
+                f"{type(e).__name__}",
                 extra={"tx_id": tx_id[:18]},
             )
             return "locked"
