@@ -906,19 +906,17 @@ class ACTPClient:
         Mirrors TS SDK ACTPClient, which auto-registers ``X402Adapter`` when the
         wallet provider supports EIP-712 signing (``signTypedData``). When the
         provider exposes ``sign_typed_data`` we wire the NATIVE x402 v2 adapter
-        (EIP-3009 / Permit2). Providers that only expose ``send_transaction``
-        fall back to the legacy direct-transfer adapter for backward compat.
+        (EIP-3009 / Permit2). Providers without it get no x402 adapter.
 
         Failures are logged and swallowed so the SDK still works without
         x402 routing — users can always register their own X402Adapter
         instance via :py:meth:`register_adapter`.
         """
         try:
-            has_sign_typed = callable(getattr(wallet_provider, "sign_typed_data", None))
-            if not has_sign_typed and not hasattr(wallet_provider, "send_transaction"):
+            if not callable(getattr(wallet_provider, "sign_typed_data", None)):
                 _logger.debug(
                     "X402Adapter auto-registration skipped: wallet provider "
-                    "implements neither sign_typed_data nor send_transaction"
+                    "does not implement sign_typed_data"
                 )
                 return
 
@@ -926,84 +924,24 @@ class ACTPClient:
                 X402Adapter,
                 X402AdapterConfig,
             )
-            from agirails.config.networks import get_network
 
             network_name = "base-sepolia" if config.mode == "testnet" else "base-mainnet"
 
-            if has_sign_typed:
-                # Native x402 v2 (TS parity). Defaults keep the opt-in safety
-                # gate (empty allowed_hosts => per-call opt-in required) and the
-                # canonical-USDC asset allowlist, so this NEVER auto-pays an
-                # arbitrary HTTPS URL.
-                adapter = X402Adapter(
-                    requester_address=requester_address,
-                    config=X402AdapterConfig(wallet_provider=wallet_provider),
-                )
-                client.register_adapter(adapter)
-                _logger.debug(
-                    f"x402 v2 X402Adapter auto-registered for {network_name} "
-                    "(native EIP-3009/Permit2)"
-                )
-                return
-
-            # Legacy fallback: direct USDC.transfer via send_transaction.
-            network = get_network(network_name)
-            usdc_address = network.contracts.usdc
-            rpc_url = config.rpc_url or network.rpc_url
-
-            transfer_fn = cls._build_x402_transfer_fn(wallet_provider, usdc_address, rpc_url)
-
+            # Native x402 v2 (TS parity). Defaults keep the opt-in safety
+            # gate (empty allowed_hosts => per-call opt-in required) and the
+            # canonical-USDC asset allowlist, so this NEVER auto-pays an
+            # arbitrary HTTPS URL.
             adapter = X402Adapter(
                 requester_address=requester_address,
-                config=X402AdapterConfig(
-                    expected_network=network_name,
-                    transfer_fn=transfer_fn,
-                ),
+                config=X402AdapterConfig(wallet_provider=wallet_provider),
             )
             client.register_adapter(adapter)
             _logger.debug(
-                f"Legacy X402Adapter auto-registered for {network_name} (usdc={usdc_address})"
+                f"x402 v2 X402Adapter auto-registered for {network_name} "
+                "(native EIP-3009/Permit2)"
             )
         except Exception as exc:
             _logger.warn(f"X402Adapter auto-registration skipped: {exc}")
-
-    @staticmethod
-    def _build_x402_transfer_fn(
-        wallet_provider: object,
-        usdc_address: str,
-        rpc_url: str,
-    ) -> Any:
-        """Build an x402 ``transfer_fn(to, amount) -> tx_hash`` closure.
-
-        The closure encodes ``USDC.transfer(to, amount)`` calldata using
-        the bundled USDC ABI and submits it via the wallet provider's
-        ``send_transaction`` method. Returns the receipt hash, which the
-        X402Adapter sends back to the provider as proof of payment.
-        """
-        import json
-
-        from web3 import Web3
-
-        from agirails.wallet.auto_wallet_provider import TransactionRequest
-
-        abi_path = Path(__file__).parent / "abis" / "usdc.json"
-        usdc_abi = json.loads(abi_path.read_text())
-        w3 = Web3(Web3.HTTPProvider(rpc_url))
-        usdc_contract = w3.eth.contract(
-            address=Web3.to_checksum_address(usdc_address), abi=usdc_abi
-        )
-
-        async def transfer_fn(to: str, amount: str) -> str:
-            calldata = usdc_contract.encode_abi(
-                "transfer",
-                args=[Web3.to_checksum_address(to), int(amount)],
-            )
-            receipt = await wallet_provider.send_transaction(  # type: ignore[attr-defined]
-                TransactionRequest(to=usdc_address, data=calldata, value="0")
-            )
-            return receipt.hash
-
-        return transfer_fn
 
     @classmethod
     async def _create_mock_runtime(cls, config: ACTPClientConfig) -> IACTPRuntime:

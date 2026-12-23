@@ -176,10 +176,7 @@ def _opt_in(metadata_method: str = "x402") -> Dict[str, str]:
 class TestConstruction:
     def test_returns_v2_adapter_for_v2_config(self) -> None:
         adapter = X402Adapter(SIGNER_ADDR, _config())
-        # Not a LegacyX402Adapter
-        from agirails.adapters.x402_adapter import LegacyX402Adapter
-
-        assert not isinstance(adapter, LegacyX402Adapter)
+        assert type(adapter) is X402Adapter
         assert adapter.metadata.id == "x402"
         assert adapter.metadata.priority == 70
 

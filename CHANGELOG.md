@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking: the legacy `x-payment-*` payment flow.** `LegacyX402Adapter`,
+  `LegacyX402AdapterConfig` and the `expected_network`, `transfer_fn`,
+  `request_timeout`, `default_headers`, `relay_address`, `approve_fn`,
+  `relay_pay_fn` and `platform_fee_bps` fields of `X402AdapterConfig` are gone,
+  together with the types only that flow used (`X402PaymentHeaders`,
+  `X402FeeBreakdown`, `X402Error`, `X402ErrorCode`, `X402Network` and the
+  `X402_HEADERS` constants) and `X402PayResult.fee_breakdown`. The flow was
+  never compatible with x402 v2 sellers. Use `X402Adapter` with a
+  `wallet_provider`.
+- A wallet provider without `sign_typed_data()` no longer gets an x402 adapter
+  that sends a direct USDC transfer. Both built-in providers support signing
+  and are not affected.
+- `ContractAddresses.x402_relay` and the `x402Relay` key in
+  `NetworkConfig.to_dict()`. The deployed `X402Relay` contracts stay on chain;
+  the SDK does not use them.
+
 ## [4.10.0b0] — 2026-11-29
 
 > **Pre-release for Base Sepolia testing.** `pip install agirails` keeps

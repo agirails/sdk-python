@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agirails.adapters.x402_adapter import X402Adapter, X402AdapterConfig, X402PayParams, LegacyX402AdapterConfig
+from agirails.adapters.x402_adapter import X402Adapter, X402AdapterConfig, X402PayParams
 from agirails.dispute.evaluator_client import EvaluatorClient, EvaluatorClientConfig
 from tests.test_adapters.test_x402_v2_adapter import MockWalletProvider, _requirements, _resp, _payment_response_header, SIGNER_ADDR, USDC_SEPOLIA
 from tests.test_dispute.test_evaluator_client import _base_params, _make_quote_fetch, EXAMPLE_A_HASH
@@ -154,20 +154,6 @@ async def test_request_nonce_conflict_fails_before_http():
     with pytest.raises(Exception) as caught: await adapter.pay(p)
     assert getattr(caught.value, 'code', None) == 'X402_QUOTE_MISMATCH'
     assert not calls and not wallet.signatures
-
-
-@pytest.mark.asyncio
-async def test_quoted_legacy_adapter_fails_before_transfer_or_http():
-    calls = []
-    async def transfer(*args): calls.append(args); return '0x' + 'aa' * 32
-    adapter = X402Adapter(SIGNER_ADDR, LegacyX402AdapterConfig(expected_network='base-sepolia', transfer_fn=transfer))
-    from unittest.mock import AsyncMock
-    adapter._make_request = AsyncMock()
-    p = params(); p.accepted_quote = terms()
-    with pytest.raises(Exception) as caught: await adapter.pay(p)
-    assert getattr(caught.value, 'code', None) == 'X402_QUOTE_MISMATCH'
-    adapter._make_request.assert_not_awaited()
-    assert not calls
 
 
 @pytest.mark.asyncio

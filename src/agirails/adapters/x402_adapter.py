@@ -17,15 +17,6 @@ Wire layout (X-PAYMENT header):
 where payload = {authorization, signature} (EIP-3009) — byte-identical to TS,
 proven by the cross-SDK oracle in tests/fixtures/cross_sdk/wave3_x402.json.
 
-Backward compatibility
-----------------------
-The legacy custom ``x-payment-*`` HTTP flow (transfer_fn / X402Relay) is NOT the
-canonical path. It is preserved as ``LegacyX402Adapter`` + ``LegacyX402AdapterConfig``
-for existing callers. ``X402Adapter`` accepts EITHER config shape: a v2
-``X402AdapterConfig`` (wallet_provider) routes through the native x402 v2 flow;
-a legacy ``LegacyX402AdapterConfig`` (transfer_fn) transparently delegates to the
-legacy adapter so old code keeps working unchanged.
-
 @module adapters/x402_adapter
 """
 
@@ -77,37 +68,21 @@ from agirails.adapters.x402.quote_binding import (
 from agirails.types.x402 import (
     DEFAULT_EVM_NETWORKS,
     DEFAULT_USDC_BY_NETWORK,
-    X402_HEADERS,
-    X402_PROOF_HEADERS,
     X402AmountExceededError,
     X402ApprovalFailedError,
     X402ConfigError,
-    X402Error,
-    X402ErrorCode,
-    X402FeeBreakdown,
     X402HttpMethod,
     X402NetworkNotAllowedError,
     X402PaymentFailedError,
-    X402PaymentHeaders,
     X402PublishRequiredError,
     X402QuoteMismatchError,
     X402SettlementProofMissingError,
     is_paymaster_gate_error,
-    is_valid_x402_network,
 )
 
 # ============================================================================
-# Type Aliases (legacy)
+# Type Aliases
 # ============================================================================
-
-TransferFunction = Callable[[str, str], Awaitable[str]]
-"""(to, amount) -> tx_hash. Direct atomic USDC transfer. LEGACY."""
-
-ApproveFunction = Callable[[str, str], Awaitable[str]]
-"""(spender, amount) -> tx_hash. USDC approval for relay contract. LEGACY."""
-
-RelayPayFunction = Callable[[str, str, str], Awaitable[str]]
-"""(provider, grossAmount, serviceId) -> tx_hash. Relay payWithFee. LEGACY."""
 
 FetchFunction = Callable[..., Awaitable[httpx.Response]]
 """Custom fetch function signature for testing."""
@@ -206,13 +181,6 @@ class X402AdapterConfig:
         allowed_hosts: HTTPS hosts allowed without explicit opt-in. Empty
             (default) => always require opt-in.
         fetch_fn: Optional fetch override for tests.
-
-    Backward compatibility: the legacy ``expected_network`` / ``transfer_fn`` /
-    relay fields are accepted here too (all optional) so existing callers that
-    construct ``X402AdapterConfig(expected_network=..., transfer_fn=...)`` keep
-    working — ``X402Adapter.__new__`` routes such a config to the legacy adapter.
-    New code should use :class:`LegacyX402AdapterConfig` explicitly for the
-    legacy path, or supply ``wallet_provider`` for the canonical x402 v2 path.
     """
 
     wallet_provider: Any = None
@@ -223,35 +191,6 @@ class X402AdapterConfig:
     allowed_assets: Optional[Sequence[str]] = None
     allowed_hosts: Optional[Sequence[str]] = None
     fetch_fn: Optional[FetchFunction] = None
-
-    # --- legacy compat fields (optional; route to LegacyX402Adapter) ---------
-    expected_network: Optional[str] = None
-    transfer_fn: Optional[TransferFunction] = None
-    request_timeout: float = 30.0
-    default_headers: Optional[Dict[str, str]] = None
-    relay_address: Optional[str] = None
-    approve_fn: Optional[ApproveFunction] = None
-    relay_pay_fn: Optional[RelayPayFunction] = None
-    platform_fee_bps: int = 100
-
-
-@dataclass
-class LegacyX402AdapterConfig:
-    """LEGACY configuration: custom ``x-payment-*`` HTTP flow (transfer_fn / relay).
-
-    Preserved for backward compatibility. NOT the canonical x402 path. New code
-    should use :class:`X402AdapterConfig` (wallet_provider, native x402 v2).
-    """
-
-    expected_network: str  # X402Network
-    transfer_fn: TransferFunction
-    request_timeout: float = 30.0
-    fetch_fn: Optional[FetchFunction] = None
-    default_headers: Optional[Dict[str, str]] = None
-    relay_address: Optional[str] = None
-    approve_fn: Optional[ApproveFunction] = None
-    relay_pay_fn: Optional[RelayPayFunction] = None
-    platform_fee_bps: int = 100
 
 
 # ============================================================================
@@ -278,7 +217,7 @@ class X402PayParams(UnifiedPayParams):
 
 @dataclass
 class X402PayResult:
-    """Result from an x402 payment (both v2 and legacy)."""
+    """Result from an x402 payment."""
 
     tx_id: str
     escrow_id: Optional[str]
@@ -291,7 +230,6 @@ class X402PayResult:
     provider: str
     requester: str
     deadline: str
-    fee_breakdown: Optional[X402FeeBreakdown] = None
     erc8004_agent_id: Optional[str] = None
 
 
@@ -312,51 +250,16 @@ class _X402PaymentRecord:
     settled_at: int
 
 
-@dataclass
-class _AtomicPaymentRecord:
-    """LEGACY internal record for status lookups."""
-
-    tx_hash: str
-    provider: str
-    requester: str
-    amount: str
-    timestamp: int
-    endpoint: str
-    fee_breakdown: Optional[X402FeeBreakdown] = None
-
-
 # ============================================================================
-# Address validation (legacy helpers)
+# Settlement proof validation
 # ============================================================================
 
-_ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
-_ZERO_ADDRESS = "0x" + "0" * 40
 _TX_HASH_RE = re.compile(r"^0x[0-9a-f]{64}$", re.IGNORECASE)
 _ADDR_LOWER_RE = re.compile(r"^0x[0-9a-f]{40}$", re.IGNORECASE)
 
 
-def _validate_address(address: str, field_name: str = "address") -> str:
-    if not address or not _ADDRESS_RE.match(address):
-        raise ValueError(f"Invalid {field_name}: must be 0x followed by 40 hex characters")
-    normalized = address.lower()
-    if normalized == _ZERO_ADDRESS:
-        raise ValueError(f"{field_name} cannot be zero address")
-    return normalized
-
-
-def _format_amount(wei: Union[int, str]) -> str:
-    """LEGACY: Format USDC wei to '<n>.<frac> USDC'."""
-    wei_int = int(wei)
-    whole = wei_int // 1_000_000
-    frac = wei_int % 1_000_000
-    if frac == 0:
-        return f"{whole}.00 USDC"
-    frac_str = f"{frac:06d}".rstrip("0")
-    return f"{whole}.{frac_str} USDC"
-
-
 # ============================================================================
-# X402Adapter (native x402 v2; dispatches to legacy when given legacy config)
+# X402Adapter (native x402 v2)
 # ============================================================================
 
 
@@ -364,13 +267,7 @@ _MAX_PAYMENT_RECORDS = 10_000
 
 
 class X402Adapter:
-    """Native x402 v2 adapter (EIP-3009 / Permit2).
-
-    Constructor accepts EITHER:
-      * ``X402AdapterConfig`` (wallet_provider) — native x402 v2 (canonical), or
-      * ``LegacyX402AdapterConfig`` (transfer_fn) — backward-compatible legacy
-        ``x-payment-*`` flow (transparently delegates to :class:`LegacyX402Adapter`).
-    """
+    """Native x402 v2 adapter (EIP-3009 / Permit2)."""
 
     metadata: AdapterMetadata = AdapterMetadata(
         id="x402",
@@ -380,21 +277,7 @@ class X402Adapter:
         release_required=False,
     )
 
-    def __new__(cls, requester_address: str, config: Any) -> Any:
-        # Backward compat: a legacy config routes to the legacy adapter so all
-        # existing code/tests keep working unchanged.
-        if isinstance(config, LegacyX402AdapterConfig):
-            return LegacyX402Adapter(requester_address, config)
-        if _looks_like_legacy_config(config):
-            return LegacyX402Adapter(requester_address, _coerce_legacy_config(config))
-        return super().__new__(cls)
-
     def __init__(self, requester_address: str, config: X402AdapterConfig) -> None:
-        # If __new__ returned a LegacyX402Adapter, __init__ won't be called on
-        # this class (different type) — guard anyway.
-        if isinstance(self, LegacyX402Adapter):  # pragma: no cover
-            return
-
         self._requester_address = requester_address.lower() if requester_address else ""
         self._config = config
 
@@ -962,426 +845,3 @@ def _decode_payment_response_header(header: str) -> Dict[str, Any]:
     if not isinstance(obj, dict):
         raise ValueError("payment-response is not a JSON object")
     return obj
-
-
-# ============================================================================
-# Shared param extraction
-# ============================================================================
-
-
-def _looks_like_legacy_config(config: Any) -> bool:
-    """True if ``config`` is (or carries) the legacy transfer_fn-based shape.
-
-    Covers two cases:
-      * a :class:`LegacyX402AdapterConfig` instance (no wallet_provider attr), and
-      * a v2 :class:`X402AdapterConfig` that was populated with the legacy
-        compat fields (``transfer_fn`` set, ``wallet_provider`` unset) — e.g. the
-        pre-v2 auto-registration call.
-    """
-    # Bare legacy config: has transfer_fn + expected_network, no wallet_provider.
-    if (
-        hasattr(config, "transfer_fn")
-        and hasattr(config, "expected_network")
-        and not hasattr(config, "wallet_provider")
-    ):
-        return True
-    # v2 config carrying legacy fields and no wallet provider.
-    return (
-        getattr(config, "wallet_provider", None) is None
-        and getattr(config, "transfer_fn", None) is not None
-    )
-
-
-def _coerce_legacy_config(config: Any) -> LegacyX402AdapterConfig:
-    """Build a :class:`LegacyX402AdapterConfig` from a v2 config carrying legacy
-    fields (the backward-compat path used by pre-v2 auto-registration)."""
-    if isinstance(config, LegacyX402AdapterConfig):
-        return config
-    return LegacyX402AdapterConfig(
-        expected_network=getattr(config, "expected_network", "") or "",
-        transfer_fn=config.transfer_fn,
-        request_timeout=getattr(config, "request_timeout", 30.0),
-        fetch_fn=getattr(config, "fetch_fn", None),
-        default_headers=getattr(config, "default_headers", None),
-        relay_address=getattr(config, "relay_address", None),
-        approve_fn=getattr(config, "approve_fn", None),
-        relay_pay_fn=getattr(config, "relay_pay_fn", None),
-        platform_fee_bps=getattr(config, "platform_fee_bps", 100),
-    )
-
-
-# ============================================================================
-# LegacyX402Adapter — preserved custom `x-payment-*` flow (NOT canonical)
-# ============================================================================
-
-
-class LegacyX402Adapter:
-    """LEGACY x402 adapter: custom ``x-payment-*`` HTTP scheme + X402Relay.
-
-    Preserved verbatim for backward compatibility. This is NOT real x402 v2 and
-    is wire-incompatible with x402 v2 sellers. New code must use
-    :class:`X402Adapter` with :class:`X402AdapterConfig`.
-    """
-
-    metadata: AdapterMetadata = AdapterMetadata(
-        id="x402",
-        priority=70,
-        uses_escrow=False,
-        supports_disputes=False,
-        release_required=False,
-    )
-
-    def __init__(self, requester_address: str, config: LegacyX402AdapterConfig) -> None:
-        self._requester_address = requester_address.lower()
-        self._config = config
-        self._timeout = config.request_timeout
-        self._default_headers = config.default_headers or {}
-        self._transfer_fn = config.transfer_fn
-        self._payments: Dict[str, _AtomicPaymentRecord] = {}
-
-    def can_handle(self, params: UnifiedPayParams) -> bool:
-        to = params.to
-        if not isinstance(to, str):
-            return False
-        try:
-            parsed = urlparse(to)
-            return parsed.scheme == "https"
-        except Exception:
-            return False
-
-    def validate(self, params: UnifiedPayParams) -> None:
-        if not self.can_handle(params):
-            raise X402Error(
-                f'X402 requires HTTPS URL, got: "{params.to}". '
-                f"HTTP endpoints are not supported for security reasons.",
-                X402ErrorCode.INSECURE_PROTOCOL,
-            )
-        parsed = urlparse(params.to)
-        if parsed.username or parsed.password:
-            raise X402Error(
-                "URL cannot contain embedded credentials (username:password).",
-                X402ErrorCode.MISSING_HEADERS,
-            )
-
-    async def pay(self, params: Union[UnifiedPayParams, X402PayParams]) -> X402PayResult:
-        if getattr(params, "accepted_quote", None) is not None:
-            raise X402QuoteMismatchError(
-                "Legacy x402 transport cannot enforce accepted quote terms"
-            )
-        self.validate(params)
-        endpoint = params.to
-
-        method: X402HttpMethod = "GET"
-        request_headers: Dict[str, str] = {}
-        request_body: Optional[str] = None
-        content_type: Optional[str] = None
-        if isinstance(params, X402PayParams):
-            method = params.method or "GET"
-            request_headers = params.headers or {}
-            request_body = self._serialize_body(params.body, params.content_type)
-            content_type = params.content_type
-            if content_type is None and params.body and method != "GET":
-                content_type = "application/json"
-
-        initial_response = await self._make_request(
-            endpoint, method, request_headers, request_body, content_type
-        )
-
-        if initial_response.status_code != 402:
-            if 200 <= initial_response.status_code < 300:
-                return self._create_free_service_result(params, initial_response)
-            raise X402Error(
-                f"Expected 402 Payment Required, got {initial_response.status_code}",
-                X402ErrorCode.NOT_402_RESPONSE,
-                initial_response,
-            )
-
-        payment_headers = self._parse_payment_headers(initial_response)
-
-        if payment_headers.network != self._config.expected_network:
-            raise X402Error(
-                f"Network mismatch: expected {self._config.expected_network}, "
-                f"got {payment_headers.network}",
-                X402ErrorCode.NETWORK_MISMATCH,
-                initial_response,
-            )
-
-        now = int(time.time())
-        if payment_headers.deadline <= now:
-            deadline_str = datetime.fromtimestamp(
-                payment_headers.deadline, tz=timezone.utc
-            ).isoformat()
-            raise X402Error(
-                f"Payment deadline has passed: {deadline_str}",
-                X402ErrorCode.DEADLINE_PASSED,
-                initial_response,
-            )
-
-        tx_hash, fee_breakdown = await self._execute_atomic_payment(payment_headers)
-
-        service_response = await self._retry_with_proof(
-            endpoint, tx_hash, method, request_headers, request_body, content_type
-        )
-
-        self._payments[tx_hash] = _AtomicPaymentRecord(
-            tx_hash=tx_hash,
-            provider=payment_headers.payment_address.lower(),
-            requester=self._requester_address,
-            amount=payment_headers.amount,
-            timestamp=now,
-            endpoint=endpoint,
-            fee_breakdown=fee_breakdown,
-        )
-
-        deadline_iso = datetime.fromtimestamp(payment_headers.deadline, tz=timezone.utc).isoformat()
-
-        return X402PayResult(
-            tx_id=tx_hash,
-            escrow_id=None,
-            adapter=self.metadata.id,
-            state="COMMITTED",
-            success=True,
-            amount=_format_amount(payment_headers.amount),
-            response=service_response,
-            release_required=False,
-            provider=payment_headers.payment_address.lower(),
-            requester=self._requester_address,
-            deadline=deadline_iso,
-            fee_breakdown=fee_breakdown,
-        )
-
-    async def get_status(self, tx_id: str) -> Dict[str, Any]:
-        record = self._payments.get(tx_id)
-        if record is None:
-            raise ValueError(f"Payment {tx_id} not found. X402 payments are atomic and stateless.")
-        return {
-            "state": "SETTLED",
-            "can_start_work": False,
-            "can_deliver": False,
-            "can_release": False,
-            "can_dispute": False,
-            "amount": _format_amount(record.amount),
-            "provider": record.provider,
-            "requester": record.requester,
-        }
-
-    async def start_work(self, tx_id: str) -> None:
-        raise RuntimeError(
-            "X402 is atomic - no lifecycle methods. "
-            "Payment and delivery happen atomically. Use ACTP for stateful transactions."
-        )
-
-    async def deliver(self, tx_id: str, proof: Optional[str] = None) -> None:
-        raise RuntimeError(
-            "X402 is atomic - no lifecycle methods. "
-            "The HTTP response IS the delivery. Use ACTP for stateful transactions."
-        )
-
-    async def release(self, escrow_id: str, attestation_uid: Optional[str] = None) -> None:
-        raise RuntimeError(
-            "X402 is atomic - no escrow to release. "
-            "Payment settled instantly. Use ACTP for escrow-based transactions."
-        )
-
-    async def _make_request(
-        self,
-        url: str,
-        method: X402HttpMethod = "GET",
-        custom_headers: Optional[Dict[str, str]] = None,
-        body: Optional[str] = None,
-        content_type: Optional[str] = None,
-        proof_headers: Optional[Dict[str, str]] = None,
-    ) -> httpx.Response:
-        headers: Dict[str, str] = dict(self._default_headers)
-        if custom_headers:
-            headers.update(custom_headers)
-        if content_type:
-            headers["content-type"] = content_type
-        if proof_headers:
-            headers.update(proof_headers)
-
-        if self._config.fetch_fn is not None:
-            return await self._config.fetch_fn(
-                url,
-                method=method,
-                headers=headers,
-                content=body.encode() if body and method != "GET" else None,
-            )
-
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
-            kwargs: Dict[str, Any] = {"method": method, "url": url, "headers": headers}
-            if body and method != "GET":
-                kwargs["content"] = body.encode()
-            return await client.request(**kwargs)
-
-    def _parse_payment_headers(self, response: httpx.Response) -> X402PaymentHeaders:
-        h = response.headers
-        required_val = h.get(X402_HEADERS["REQUIRED"])
-        if not required_val or required_val.lower() != "true":
-            raise X402Error(
-                f"Missing or invalid {X402_HEADERS['REQUIRED']} header",
-                X402ErrorCode.MISSING_HEADERS,
-                response,
-            )
-        address = h.get(X402_HEADERS["ADDRESS"])
-        amount = h.get(X402_HEADERS["AMOUNT"])
-        network = h.get(X402_HEADERS["NETWORK"])
-        token = h.get(X402_HEADERS["TOKEN"])
-        deadline = h.get(X402_HEADERS["DEADLINE"])
-
-        if not address:
-            raise X402Error(
-                f"Missing {X402_HEADERS['ADDRESS']}", X402ErrorCode.MISSING_HEADERS, response
-            )
-        if not amount:
-            raise X402Error(
-                f"Missing {X402_HEADERS['AMOUNT']}", X402ErrorCode.MISSING_HEADERS, response
-            )
-        if not network:
-            raise X402Error(
-                f"Missing {X402_HEADERS['NETWORK']}", X402ErrorCode.MISSING_HEADERS, response
-            )
-        if not token:
-            raise X402Error(
-                f"Missing {X402_HEADERS['TOKEN']}", X402ErrorCode.MISSING_HEADERS, response
-            )
-        if not deadline:
-            raise X402Error(
-                f"Missing {X402_HEADERS['DEADLINE']}", X402ErrorCode.MISSING_HEADERS, response
-            )
-
-        validated_address = self._validate_payment_address(address, response)
-
-        if not re.match(r"^\d+$", amount):
-            raise X402Error(
-                f'Invalid {X402_HEADERS["AMOUNT"]}: "{amount}"',
-                X402ErrorCode.INVALID_AMOUNT,
-                response,
-            )
-        if not is_valid_x402_network(network):
-            raise X402Error(
-                f'Invalid {X402_HEADERS["NETWORK"]}: "{network}"',
-                X402ErrorCode.INVALID_NETWORK,
-                response,
-            )
-        if token.upper() != "USDC":
-            raise X402Error(
-                f'Unsupported token: "{token}". Only USDC supported.',
-                X402ErrorCode.MISSING_HEADERS,
-                response,
-            )
-        try:
-            deadline_num = int(deadline)
-        except ValueError:
-            deadline_num = 0
-        if deadline_num <= 0:
-            raise X402Error(
-                f'Invalid {X402_HEADERS["DEADLINE"]}: "{deadline}"',
-                X402ErrorCode.MISSING_HEADERS,
-                response,
-            )
-
-        return X402PaymentHeaders(
-            required=True,
-            payment_address=validated_address,
-            amount=amount,
-            network=network,
-            # factory-allow K5 razlog=token symbol, not a credential do=2027-11-25 odobrio=Damir
-            token="USDC",  # noqa: S106
-            deadline=deadline_num,
-            service_id=h.get(X402_HEADERS["SERVICE_ID"]) or None,
-        )
-
-    def _validate_payment_address(self, address: str, response: httpx.Response) -> str:
-        try:
-            return _validate_address(address, X402_HEADERS["ADDRESS"])
-        except ValueError:
-            raise X402Error(
-                f'Invalid {X402_HEADERS["ADDRESS"]}: "{address}"',
-                X402ErrorCode.INVALID_ADDRESS,
-                response,
-            )
-
-    async def _execute_atomic_payment(
-        self, headers: X402PaymentHeaders
-    ) -> tuple[str, Optional[X402FeeBreakdown]]:
-        try:
-            if self._config.relay_address and self._config.approve_fn and self._config.relay_pay_fn:
-                gross_amount = headers.amount
-                fee_bps = self._config.platform_fee_bps
-                MIN_FEE = 50_000
-                gross_big = int(gross_amount)
-                bps_fee = (gross_big * fee_bps) // 10_000
-                fee = bps_fee if bps_fee > MIN_FEE else MIN_FEE
-                provider_net = gross_big - fee
-
-                await self._config.approve_fn(self._config.relay_address, gross_amount)
-                service_id = headers.service_id or ("0x" + "0" * 64)
-                tx_hash = await self._config.relay_pay_fn(
-                    headers.payment_address, gross_amount, service_id
-                )
-                breakdown = X402FeeBreakdown(
-                    gross_amount=gross_amount,
-                    provider_net=str(provider_net),
-                    platform_fee=str(fee),
-                    fee_bps=fee_bps,
-                    estimated=True,
-                )
-                return tx_hash, breakdown
-
-            tx_hash = await self._transfer_fn(headers.payment_address, headers.amount)
-            return tx_hash, None
-        except X402Error:
-            raise
-        except Exception as exc:
-            raise X402Error(f"Atomic payment failed: {exc}", X402ErrorCode.PAYMENT_FAILED)
-
-    async def _retry_with_proof(
-        self,
-        endpoint: str,
-        tx_hash: str,
-        method: X402HttpMethod = "GET",
-        custom_headers: Optional[Dict[str, str]] = None,
-        body: Optional[str] = None,
-        content_type: Optional[str] = None,
-    ) -> httpx.Response:
-        proof_headers = {X402_PROOF_HEADERS["TX_ID"]: tx_hash}
-        response = await self._make_request(
-            endpoint, method, custom_headers, body, content_type, proof_headers
-        )
-        if response.status_code < 200 or response.status_code >= 300:
-            raise X402Error(
-                f"Retry failed: {response.status_code} {response.reason_phrase}",
-                X402ErrorCode.RETRY_FAILED,
-                response,
-            )
-        return response
-
-    @staticmethod
-    def _serialize_body(
-        body: Optional[Union[str, Dict[str, Any]]],
-        content_type: Optional[str] = None,
-    ) -> Optional[str]:
-        if body is None:
-            return None
-        if isinstance(body, str):
-            return body
-        return json.dumps(body)
-
-    def _create_free_service_result(
-        self, params: UnifiedPayParams, response: httpx.Response
-    ) -> X402PayResult:
-        deadline_iso = datetime.fromtimestamp(time.time() + 86400, tz=timezone.utc).isoformat()
-        return X402PayResult(
-            tx_id="0x" + "0" * 64,
-            escrow_id=None,
-            adapter=self.metadata.id,
-            state="COMMITTED",
-            success=True,
-            amount="0.00 USDC",
-            response=response,
-            release_required=False,
-            provider="0x" + "0" * 40,
-            requester=self._requester_address,
-            deadline=deadline_iso,
-        )
