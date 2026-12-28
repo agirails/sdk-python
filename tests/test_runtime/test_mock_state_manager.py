@@ -12,6 +12,8 @@ Tests file-based state persistence including:
 import asyncio
 import json
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -462,3 +464,60 @@ class TestMockStateManagerAtomicWrite:
         # but we verify the atomic pattern is used)
         temp_path = manager.state_file_path.with_suffix(".tmp")
         assert not temp_path.exists()
+
+
+class TestTimedOutWrite:
+    """A write that outlives its operation must not undo a later one."""
+
+    @pytest.mark.parametrize("ending", ["timeout", "cancelled"])
+    async def test_later_update_is_kept(self, tmp_path, monkeypatch, ending):
+        manager = MockStateManager(state_directory=tmp_path / ".actp")
+        real_write = manager._write_file_atomic
+        started = threading.Event()
+
+        def slow_write(content):
+            if json.loads(content)["balances"] == {"first": "1"}:
+                started.set()
+                time.sleep(2.5)
+            real_write(content)
+
+        monkeypatch.setattr(manager, "_write_file_atomic", slow_write)
+
+        def put(name):
+            async def update(state):
+                state.balances[name] = "1"
+                return state
+
+            return update
+
+        first = asyncio.create_task(
+            manager.with_lock(put("first"), timeout=2 if ending == "timeout" else 30)
+        )
+        assert await asyncio.to_thread(started.wait, 5)
+        if ending == "cancelled":
+            first.cancel()
+        await manager.with_lock(put("second"), timeout=30)
+
+        with pytest.raises(asyncio.TimeoutError if ending == "timeout" else asyncio.CancelledError):
+            await first
+        assert (await manager.load()).balances == {"first": "1", "second": "1"}
+
+    async def test_failed_write_still_reports_the_timeout(self, tmp_path, monkeypatch):
+        manager = MockStateManager(state_directory=tmp_path / ".actp")
+
+        started = threading.Event()
+
+        def failing_write(content):
+            started.set()
+            time.sleep(2.5)
+            raise OSError("disk full")
+
+        async def update(state):
+            return state
+
+        monkeypatch.setattr(manager, "_write_file_atomic", failing_write)
+        with pytest.raises(asyncio.TimeoutError):
+            await manager.with_lock(update, timeout=2)
+        assert started.is_set()
+        monkeypatch.undo()
+        await manager.with_lock(update, timeout=5)

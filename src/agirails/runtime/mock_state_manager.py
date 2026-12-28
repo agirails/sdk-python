@@ -181,8 +181,22 @@ class MockStateManager:
         data = state.to_dict()
         content = json.dumps(data, indent=2, ensure_ascii=False)
 
-        # Write atomically using temp file
-        await asyncio.to_thread(self._write_file_atomic, content)
+        await self._run_in_thread_to_the_end(self._write_file_atomic, content)
+
+    @staticmethod
+    async def _run_in_thread_to_the_end(func: Callable[[str], None], arg: str) -> None:
+        work = asyncio.get_running_loop().run_in_executor(None, func, arg)
+        cancelled: Optional[asyncio.CancelledError] = None
+        while not work.done():
+            try:
+                await asyncio.wait({work})
+            except asyncio.CancelledError as e:
+                cancelled = e
+        failure = work.exception()
+        if cancelled is not None:
+            raise cancelled
+        if failure is not None:
+            raise failure
 
     def _write_file_atomic(self, content: str) -> None:
         """
@@ -231,7 +245,9 @@ class MockStateManager:
         applies the updater function, and saves the result.
 
         Security Note (C-2): The entire operation has a timeout to prevent
-        deadlocks if the updater callback hangs or crashes.
+        deadlocks if the updater callback hangs or crashes. A file write that has
+        already started is allowed to finish first, so an operation that timed out
+        may have been saved, but nothing is written after the lock is released.
 
         Args:
             updater: Async function that takes current state and returns updated state.

@@ -422,35 +422,11 @@ class RequestHandle:
 
         effective_timeout = timeout or self._options.timeout
         deadline = time.time() * 1000 + effective_timeout
-        poll_interval_sec = self._options.poll_interval / 1000
 
         while time.time() * 1000 < deadline:
-            status = await self.check_status()
-
-            if status in (RequestStatus.DELIVERED, RequestStatus.SETTLED):
-                # Success - extract result
-                try:
-                    tx = await self._client.runtime.get_transaction(self._transaction_id)
-                    output = self._extract_result(tx)
-                    duration = int(time.time() * 1000) - self._start_time
-
-                    # PARITY FIX: Use _get_tx_field for MockTransaction compatibility
-                    self._result = RequestResult.from_delivery(
-                        output=output,
-                        tx_id=self._transaction_id,
-                        provider=self._get_tx_field(tx, "provider") or "",
-                        budget=self._options.budget,
-                        duration=duration,
-                        proof=self._get_tx_field(tx, "deliveryProof")
-                        or self._get_tx_field(tx, "delivery_proof")
-                        or "",
-                        escrow_id=self._get_tx_field(tx, "escrowId")
-                        or self._get_tx_field(tx, "escrow_id"),
-                    )
-                    return self._result
-                except Exception as e:
-                    _logger.error(f"Failed to extract result: {e}")
-
+            if (result := await self._result_if_delivered()) is not None:
+                return result
+            status = self._status
             if status in (RequestStatus.CANCELLED, RequestStatus.DISPUTED):
                 raise Exception(f"Transaction {status.value}")
 
@@ -467,12 +443,36 @@ class RequestHandle:
                     )
                 )
 
-            await asyncio.sleep(poll_interval_sec)
+            await asyncio.sleep(self._options.poll_interval / 1000)
 
-        # Timeout - try to cancel
-        self._status = RequestStatus.TIMEOUT
         await self._try_cancel()
+        if (result := await self._result_if_delivered()) is not None:
+            return result
+        self._status = RequestStatus.TIMEOUT
         raise TimeoutError(f"Request timed out after {effective_timeout}ms")
+
+    async def _result_if_delivered(self) -> Optional[RequestResult]:
+        delivered = (RequestStatus.DELIVERED, RequestStatus.SETTLED)
+        if self._client is None or await self.check_status() not in delivered:
+            return None
+        try:
+            tx = await self._client.runtime.get_transaction(self._transaction_id)
+            duration = int(time.time() * 1000) - self._start_time
+            self._result = RequestResult.from_delivery(
+                output=self._extract_result(tx),
+                tx_id=self._transaction_id,
+                provider=self._get_tx_field(tx, "provider") or "",
+                budget=self._options.budget,
+                duration=duration,
+                proof=self._get_tx_field(tx, "deliveryProof")
+                or self._get_tx_field(tx, "delivery_proof")
+                or "",
+                escrow_id=self._get_tx_field(tx, "escrowId") or self._get_tx_field(tx, "escrow_id"),
+            )
+            return self._result
+        except Exception as e:
+            _logger.error(f"Failed to extract result: {e}")
+        return None
 
     async def _try_cancel(self) -> None:
         """Try to cancel the transaction on timeout."""
