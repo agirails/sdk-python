@@ -301,8 +301,6 @@ jobs:
   # =============================================================================
   test-benchmarks:
     name: Performance Benchmarks
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 15
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
@@ -337,18 +335,6 @@ jobs:
         with:
           name: benchmark-results
           path: benchmark-results.json
-
-      - name: Store benchmark result
-        uses: benchmark-action/github-action-benchmark@v1
-        if: github.event_name == 'push'
-        with:
-          tool: 'pytest'
-          output-file-path: benchmark-results.json
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          auto-push: true
-          alert-threshold: '150%'
-          comment-on-alert: true
-          fail-on-alert: false
 
   # =============================================================================
   # Locked Development Environment
