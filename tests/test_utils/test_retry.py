@@ -12,7 +12,6 @@ Tests cover:
 """
 
 import asyncio
-import time
 from typing import List
 from unittest.mock import AsyncMock, patch
 
@@ -274,31 +273,32 @@ class TestRetryAsync:
 
     @pytest.mark.asyncio
     async def test_delay_between_retries(self) -> None:
-        """Test delays are applied between retries."""
-        call_times: List[float] = []
-
-        async def track_time():
-            call_times.append(time.time())
-            if len(call_times) < 3:
-                raise ValueError("Retry me")
-            return "success"
+        """Test the exact backoff delays are awaited between attempts."""
+        sleeps_before_call: List[int] = []
 
         config = RetryConfig(
             max_attempts=5,
-            base_delay_ms=100,  # 100ms delay
+            base_delay_ms=100,
             jitter=False,
         )
 
-        await retry_async(track_time, config)
+        with patch(
+            "agirails.utils.retry.asyncio.sleep", new_callable=AsyncMock
+        ) as mock_sleep:
 
-        # Check delays between calls (allow some tolerance)
-        assert len(call_times) == 3
-        delay1 = call_times[1] - call_times[0]
-        delay2 = call_times[2] - call_times[1]
+            async def fail_twice():
+                sleeps_before_call.append(mock_sleep.await_count)
+                if len(sleeps_before_call) < 3:
+                    raise ValueError("Retry me")
+                return "success"
 
-        # First delay: 100ms, second delay: 200ms
-        assert 0.08 <= delay1 <= 0.15  # ~100ms
-        assert 0.15 <= delay2 <= 0.25  # ~200ms
+            result = await retry_async(fail_twice, config)
+
+        assert result == "success"
+        # One sleep before each retry: none before the first attempt
+        assert sleeps_before_call == [0, 1, 2]
+        delays = [call.args[0] for call in mock_sleep.await_args_list]
+        assert delays == pytest.approx([0.1, 0.2])
 
 
 # =============================================================================
