@@ -74,7 +74,7 @@ Priority-routed; same shape as the TypeScript `AdapterRouter`:
 | **StandardAdapter** | 60       | `0x…` addresses  | Full ACTP lifecycle — create, accept, link, transition, settle    |
 | **BasicAdapter**    | 50       | `0x…` addresses  | High-level `pay()` — create + escrow to COMMITTED in one call     |
 
-- **x402 on Base mainnet** routes payments directly buyer → seller via `@x402/fetch` + facilitator (no AGIRAILS fee). Sepolia retains an optional `X402Relay` contract for fee-splitting flows; configure `relay_address` in `X402AdapterConfig` to opt in.
+- **x402 on Base mainnet** routes payments directly buyer → seller via `@x402/fetch` + facilitator (no AGIRAILS fee). The wallet provider must support EIP-712 signing (`sign_typed_data`); both built-in providers do.
 - **BasicAdapter** drives the transaction to `COMMITTED` and returns — the provider still needs to mark `DELIVERED` and the requester `SETTLED`. When the client is constructed with `wallet="auto"`, the create + link is collapsed into a single AIP-12 batched UserOp (USDC.approve + createTransaction + linkEscrow), gas-sponsored by the paymaster.
 
 ## Keystore policy (AIP-13)

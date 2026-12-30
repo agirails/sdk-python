@@ -49,8 +49,6 @@ from agirails.adapters.standard import (
     TransactionStatus,
 )
 from agirails.adapters.x402_adapter import (
-    LegacyX402Adapter,
-    LegacyX402AdapterConfig,
     X402Adapter,
     X402AdapterConfig,
     X402PayParams,
@@ -91,9 +89,6 @@ __all__ = [
     "X402AdapterConfig",
     "X402PayParams",
     "X402PayResult",
-    # X402 (legacy direct-transfer — backward compat)
-    "LegacyX402Adapter",
-    "LegacyX402AdapterConfig",
     # Types
     "AdapterMetadata",
     "AdapterSelectionResult",

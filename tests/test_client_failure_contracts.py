@@ -3,11 +3,12 @@
 import json
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from web3 import Web3
 
+from agirails.adapters.x402_adapter import X402Adapter
 from agirails.client import ACTPClient, ACTPClientConfig, ACTPClientInfo
 from agirails.config.pending_publish import PendingPublishData, ServiceDescriptorData
 from agirails.protocol.agent_registry import _load_agent_registry_abi
@@ -137,34 +138,18 @@ async def test_startup_drift_never_writes_identity_or_submits_calls(tmp_path,mon
     if case!='missing':assert identity.read_text()==text
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('amount',['50000','1000000','123456789'])
-async def test_x402_wallet_transfer_encodes_exact_token_principal_and_real_signature(amount):
-    import rlp
-    from eth_abi import decode
-    from eth_account import Account
-    from agirails.wallet.eoa_wallet_provider import EOAWalletProvider
-    from tests.test_wallet.test_wallet_wire_boundaries import LocalEOARPC,KEY
-    rpc=LocalEOARPC()
-    wallet=EOAWalletProvider(KEY,Web3(rpc),84532)
-    transfer=ACTPClient._build_x402_transfer_fn(wallet,REGISTRY,'http://offline.invalid')
-    tx_hash=await transfer(ADDRESS,amount)
-    raw=rpc.sent[0][0]
-    assert Account.recover_transaction(raw)==wallet.get_address()
-    assert tx_hash==Web3.keccak(raw).hex()
-    fields=rlp.decode(raw[1:])
-    assert fields[5].hex()==REGISTRY[2:]
-    assert int.from_bytes(fields[6],'big')==0
-    calldata=fields[7]
-    assert calldata[:4].hex()=='a9059cbb'
-    assert decode(['address','uint256'],calldata[4:])==(ADDRESS,int(amount))
-
-
-@pytest.mark.asyncio
-async def test_x402_wallet_failure_or_fractional_base_units_cannot_return_a_proof():
-    wallet=SimpleNamespace(send_transaction=AsyncMock(side_effect=RuntimeError('wallet unavailable')))
-    transfer=ACTPClient._build_x402_transfer_fn(wallet,REGISTRY,'http://offline.invalid')
-    with pytest.raises(ValueError):await transfer(ADDRESS,'0.5')
+def test_wallet_without_typed_data_signing_gets_no_x402_adapter():
+    client=SimpleNamespace(register_adapter=Mock())
+    wallet=SimpleNamespace(send_transaction=AsyncMock())
+    ACTPClient._maybe_register_x402(client,SimpleNamespace(mode='testnet',rpc_url=None),wallet,ADDRESS)
+    client.register_adapter.assert_not_called()
     wallet.send_transaction.assert_not_awaited()
-    with pytest.raises(RuntimeError,match='wallet unavailable'):await transfer(ADDRESS,'1000000')
-    wallet.send_transaction.assert_awaited_once()
+
+
+def test_wallet_with_typed_data_signing_gets_the_native_x402_adapter():
+    client=SimpleNamespace(register_adapter=Mock())
+    wallet=SimpleNamespace(sign_typed_data=Mock(),send_transaction=AsyncMock())
+    ACTPClient._maybe_register_x402(client,SimpleNamespace(mode='testnet',rpc_url=None),wallet,ADDRESS)
+    adapter,=client.register_adapter.call_args.args
+    assert type(adapter) is X402Adapter
+    wallet.send_transaction.assert_not_awaited()

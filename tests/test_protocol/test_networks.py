@@ -103,7 +103,6 @@ class TestNetworkConfig:
         assert BASE_MAINNET.contracts.escrow_vault == "0x262D5912A9612F0c66dA5d13B4E678D50ebC44b5"
         assert BASE_MAINNET.contracts.agent_registry == "0x64Cb18bfb3CC1aCb1370a3B01613391D3561a009"
         assert BASE_MAINNET.contracts.archive_treasury == "0x6159A80Ce8362aBB2307FbaB4Ed4D3F4A4231Acc"
-        assert BASE_MAINNET.contracts.x402_relay is None  # NOT redeployed in V3 stack
         assert BASE_MAINNET.actp_kernel_deployment_block == 46_212_266
         assert BASE_MAINNET.max_transaction_amount == 1000
 

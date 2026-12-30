@@ -107,7 +107,6 @@ class ContractAddresses:
     agent_registry: Optional[str] = None
     archive_treasury: Optional[str] = None
     identity_registry: Optional[str] = None  # AIP-7 (Sepolia only; ERC-1056 DID registry)
-    x402_relay: Optional[str] = None  # deprecated since SDK 3.3.0 (zero on mainnet V3)
     erc8004_identity_registry: Optional[str] = (
         None  # ERC-8004 canonical CREATE2 (same on all chains)
     )
@@ -181,7 +180,6 @@ class NetworkConfig:
                 "agentRegistry": self.contracts.agent_registry,
                 "archiveTreasury": self.contracts.archive_treasury,
                 "identityRegistry": self.contracts.identity_registry,
-                "x402Relay": self.contracts.x402_relay,
                 "erc8004IdentityRegistry": self.contracts.erc8004_identity_registry,
                 "bondEscalation": self.contracts.bond_escalation,
                 "compositeMediator": self.contracts.composite_mediator,
@@ -218,7 +216,6 @@ BASE_SEPOLIA = NetworkConfig(
         agent_registry="0x102263e9668B79769900b08788cea5D9bfCc2D46",
         archive_treasury="0x1C97490B58fC63B7Bc945755C2cd1EA22132902e",
         identity_registry="0xce9749c768b425fab0daa0331047d1340ec99a88",  # AGIRAILSIdentityRegistry
-        x402_relay="0x110b25bb3d45c40dfcf34bb451aa7069b2a1cb3b",  # deprecated since SDK 3.3.0
         erc8004_identity_registry="0x8004A818BFB912233c491871b3d84c89A494BD9e",
         bond_escalation="0x1F89966780a09daE562d17D0aDd45E7E8BC7E992",
         composite_mediator="0xB2C6317752B7CB5Aff56114f6D4183Ba3B9c088A",
@@ -254,7 +251,7 @@ BASE_SEPOLIA = NetworkConfig(
 # AIP-14 dispute bonds, MIN_FEE on-chain, M-2 mediator timelock fix.
 # Admin / pauser / feeRecipient: Treasury Safe 2-of-4 (0x61fE58E9…b7f2).
 # All 4 contracts Sourcify EXACT_MATCH verified.
-# Note: X402Relay NOT redeployed on mainnet V3 — x402 v2 routes payments
+# x402 v2 routes payments
 # directly buyer→seller via @x402/fetch + facilitator (zero AGIRAILS fee).
 # See actp-kernel deployments/base-mainnet.json for deploy details.
 # ============================================================================
@@ -273,7 +270,6 @@ BASE_MAINNET = NetworkConfig(
         agent_registry="0x64Cb18bfb3CC1aCb1370a3B01613391D3561a009",
         archive_treasury="0x6159A80Ce8362aBB2307FbaB4Ed4D3F4A4231Acc",
         # identity_registry: not deployed on mainnet (Sepolia-only AGIRAILSIdentityRegistry)
-        # x402_relay: deprecated, NOT redeployed in V3 stack
         erc8004_identity_registry="0x8004A169FB4a3325136EB29fA0ceB6D2e539a432",
     ),
     eas=EASConfig(
